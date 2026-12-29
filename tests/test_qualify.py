@@ -10,13 +10,14 @@ import unittest
 RUNNER = Path(__file__).resolve().parents[1] / "qualify.py"
 
 
-class PublicationCommandTests(unittest.TestCase):
+class QualificationCommandTests(unittest.TestCase):
     def test_branch_name_is_rejected_with_retained_revision_diagnostics(self):
         with tempfile.TemporaryDirectory() as root:
             results = Path(root) / "results"
             completed = subprocess.run(
                 [sys.executable, str(RUNNER), "--sdk-sha", "main",
                  "--core-sha", "ff6b8ab4cca1c47b1f7af663f34f24082c4b6f93",
+                 "--http-sha", "7577b9e8340101521750fc9ae48f4d980a389416",
                  "--results-dir", str(results)],
                 capture_output=True, text=True, timeout=10,
             )
@@ -42,6 +43,20 @@ class PublicationCommandTests(unittest.TestCase):
             self.assertIn("--core-sha", completed.stderr)
             self.assertFalse(results.exists())
 
+    def test_http_revision_is_required_without_creating_state(self):
+        with tempfile.TemporaryDirectory() as root:
+            results = Path(root) / "results"
+            completed = subprocess.run(
+                [sys.executable, str(RUNNER), "--sdk-sha",
+                 "main", "--core-sha",
+                 "ff6b8ab4cca1c47b1f7af663f34f24082c4b6f93",
+                 "--results-dir", str(results)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(completed.returncode, 2)
+            self.assertIn("--http-sha", completed.stderr)
+            self.assertFalse(results.exists())
+
     def test_existing_results_are_not_overwritten(self):
         with tempfile.TemporaryDirectory() as root:
             results = Path(root) / "results"
@@ -50,7 +65,8 @@ class PublicationCommandTests(unittest.TestCase):
             sentinel.write_text('{"previous": "retained"}\n')
             completed = subprocess.run(
                 [sys.executable, str(RUNNER), "--sdk-sha", "main",
-                 "--core-sha", "main", "--results-dir", str(results)],
+                 "--core-sha", "main", "--http-sha", "main",
+                 "--results-dir", str(results)],
                 capture_output=True, text=True, timeout=10,
             )
             self.assertNotEqual(completed.returncode, 0)

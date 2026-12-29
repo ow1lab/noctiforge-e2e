@@ -1,5 +1,5 @@
 {
-  description = "Exact-commit NoctiForge publication qualification";
+  description = "Exact-commit NoctiForge SDK-to-HTTP qualification";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575";
 
@@ -11,6 +11,7 @@
       tools = with pkgs; [
         bash
         coreutils
+        curl
         devenv
         git
         grpcurl
@@ -35,10 +36,10 @@
       apps.${system}.default = {
         type = "app";
         program = "${runner}/bin/noctiforge-e2e";
-        meta.description = "Build and publish a real SDK guest using exact SDK/Core commits";
+        meta.description = "Qualify a real SDK invocation using exact SDK/Core/HTTP commits";
       };
       checks.${system}.runner-contract =
-        pkgs.runCommand "publication-runner-contract"
+        pkgs.runCommand "qualification-runner-contract"
           {
             nativeBuildInputs = [ pkgs.python3 ];
           }

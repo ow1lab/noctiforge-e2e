@@ -1,4 +1,4 @@
-"""Build and publish a real SDK guest from exact SDK/Core Git commits."""
+"""Qualify exact SDK/Core/HTTP Git commits through a real SDK-to-HTTP invocation."""
 
 import argparse
 from contextlib import contextmanager
@@ -22,6 +22,7 @@ INTERRUPTION_SIGNAL = None
 REPOSITORIES = {
     "sdk": "https://github.com/ow1lab/noctiforge-sdk-rust.git",
     "core": "https://github.com/ow1lab/NoctiForge.git",
+    "http": "https://github.com/ow1lab/noctiforge-http.git",
 }
 
 
@@ -36,7 +37,7 @@ def interrupted(signum, _frame):
     INTERRUPTION_SIGNAL = signum
 
 
-class PublicationRun:
+class QualificationRun:
     def __init__(self, args):
         self.results = args.results_dir.resolve()
         # Never overwrite another run's diagnostics.
@@ -46,7 +47,8 @@ class PublicationRun:
         self.report = {
             "status": "running",
             "revisions": {name: {"requested": sha, "resolved": None, "repository": REPOSITORIES[name]}
-                          for name, sha in (("sdk", args.sdk_sha), ("core", args.core_sha))},
+                          for name, sha in (("sdk", args.sdk_sha), ("core", args.core_sha),
+                                            ("http", args.http_sha))},
             "manifest_digest": None, "stages": [], "processes": [],
             "cleanup": {"complete": False}, "sources_unchanged": None,
         }
@@ -197,6 +199,24 @@ class PublicationRun:
                 "-proto", "artifact/v0/artifact.proto", "-d", json.dumps({"digest": digest}),
                 endpoint, "noctiforge.artifact.v0.ArtifactService/GetManifest"]
 
+    @staticmethod
+    def loopback_endpoint():
+        # Upstream accepts an address, not an inherited listener. Contention during
+        # this short release-to-bind gap fails startup; it never changes revisions.
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            return f"127.0.0.1:{reservation.getsockname()[1]}"
+
+    def wait_for_log(self, name, message):
+        end = min(self.deadline, time.monotonic() + 30)
+        while True:
+            self.check_services()
+            if message in (self.results / "logs" / f"{name}.stderr").read_text(errors="replace"):
+                return
+            if time.monotonic() >= end:
+                raise QualificationError(f"{name} not ready within 30 seconds; see logs/{name}.stderr")
+            time.sleep(0.1)
+
     def qualify(self):
         with self.stage("validate-inputs"):
             for name, revision in self.report["revisions"].items():
@@ -207,13 +227,16 @@ class PublicationRun:
         self.env["CARGO_HOME"] = str(self.state / "cargo-home")
         sdk = self.checkout("sdk")
         core = self.checkout("core")
+        http = self.checkout("http")
         with self.stage("build-core"):
             output, _ = self.command("build-core", [
                 "nix", "build", "--no-update-lock-file", "--no-link", "--print-out-paths",
-                f"{core}#noctiforge-cli", f"{core}#noctiforge-artifact"], timeout=3600)
+                f"{core}#noctiforge-cli", f"{core}#noctiforge-artifact",
+                f"{core}#noctiforge-scheduler", f"{core}#noctiforge-worker"], timeout=3600)
             paths = [Path(line) for line in output.decode().splitlines() if line.startswith("/nix/store/")]
             binaries = {}
-            for name in ("noctiforge", "noctiforge-artifact"):
+            for name in ("noctiforge", "noctiforge-artifact", "noctiforge-scheduler",
+                         "noctiforge-worker"):
                 matches = [path / "bin" / name for path in paths if (path / "bin" / name).is_file()]
                 if len(matches) != 1:
                     raise QualificationError(f"Core build did not produce exactly one installed {name}")
@@ -235,16 +258,23 @@ class PublicationRun:
                 raise QualificationError("SDK build succeeded without target/wasm32-wasip1/debug/echo.wasm")
             self.report["guest"] = {"sha256": hashlib.sha256(guest.read_bytes()).hexdigest(),
                                     "bytes": guest.stat().st_size}
+        with self.stage("build-http"):
+            output, _ = self.command("build-http", [
+                "nix", "build", "--no-update-lock-file", "--no-link", "--print-out-paths",
+                f"{http}#default"], timeout=3600)
+            paths = [Path(line) for line in output.decode().splitlines() if line.startswith("/nix/store/")]
+            matches = [path / "bin/noctiforge-http" for path in paths
+                       if (path / "bin/noctiforge-http").is_file()]
+            if len(matches) != 1:
+                raise QualificationError("HTTP build did not produce exactly one installed noctiforge-http")
+            adapter = matches[0]
+            self.report["http_outputs"] = [str(path) for path in paths]
         with self.stage("artifact-start"):
             cli_state = self.state / "cli-storage"
             artifact_state = self.state / "artifact-storage"
             cli_state.mkdir()
             artifact_state.mkdir()
-            # Select an ephemeral loopback port. A competing binder causes explicit failure,
-            # never connection to an unrelated service: readiness also checks our child.
-            with socket.socket() as reservation:
-                reservation.bind(("127.0.0.1", 0))
-                endpoint = f"127.0.0.1:{reservation.getsockname()[1]}"
+            endpoint = self.loopback_endpoint()
             self.report["artifact_endpoint"] = f"http://{endpoint}"
             service = self.spawn("artifact", [binaries["noctiforge-artifact"], "--listen", endpoint,
                                                "--storage-path", artifact_state])
@@ -279,6 +309,65 @@ class PublicationRun:
             output, _ = self.command("read-published-manifest", self.grpc(core, endpoint, digest))
             if not json.loads(output).get("content"):
                 raise QualificationError("published manifest not available through artifact service")
+        with self.stage("scheduler-start"):
+            scheduler_endpoint = self.loopback_endpoint()
+            self.report["scheduler_endpoint"] = f"http://{scheduler_endpoint}"
+            self.services.append(self.spawn("scheduler", [
+                binaries["noctiforge-scheduler"], "--listen", scheduler_endpoint,
+                "--invocation-timeout-seconds", "30", "--shutdown-timeout-seconds", "2"]))
+        with self.stage("scheduler-ready"):
+            self.wait_for_log("scheduler", "Scheduler server listening")
+        with self.stage("worker-start"):
+            worker_state = self.state / "worker-storage"
+            worker_state.mkdir()
+            self.report["storage"] = {"cli": str(cli_state), "artifact": str(artifact_state),
+                                      "worker": str(worker_state)}
+            self.report["worker_cache_initially_empty"] = not any(worker_state.iterdir())
+            if not self.report["worker_cache_initially_empty"]:
+                raise QualificationError("worker cache is not empty before startup")
+            worker_endpoint = self.loopback_endpoint()
+            self.report["worker_endpoint"] = f"http://{worker_endpoint}"
+            self.services.append(self.spawn("worker", [
+                binaries["noctiforge-worker"], "--listen", worker_endpoint,
+                "--storage-path", worker_state, "--remote", f"http://{endpoint}",
+                "--scheduler-endpoint", f"http://{scheduler_endpoint}", "--worker-id", "e2e-worker",
+                "--advertise-endpoint", f"http://{worker_endpoint}", "--max-concurrency", "1",
+                "--shutdown-timeout-seconds", "2"]))
+        with self.stage("worker-registered"):
+            # A listening worker alone is insufficient. This existing diagnostic follows
+            # a successful public RegisterWorker RPC; the HTTP assertion proves execution.
+            self.wait_for_log("worker", "Worker registered with scheduler")
+        with self.stage("http-start"):
+            http_endpoint = self.loopback_endpoint()
+            config = self.results / "adapter.toml"
+            config.write_text(
+                f'listen = "{http_endpoint}"\n'
+                f'scheduler_endpoint = "http://{scheduler_endpoint}"\n'
+                'max_body_bytes = 1048576\nrequest_timeout_ms = 30000\n\n'
+                '[[routes]]\nmethod = "POST"\npath = "/invoke"\n'
+                f'artifact = "sha256:{digest}"\n')
+            self.services.append(self.spawn("http", [adapter, "--config", config]))
+        with self.stage("http-ready"):
+            self.wait_for_log("http", f"listening on {http_endpoint}")
+        with self.stage("http-invoke"):
+            request = '{"name":"NoctiForge"}'
+            expected = b'{"msg":"Hello NoctiForge"}'
+            body_path = self.results / "logs/http-invoke.body"
+            self.report["invocation"] = {"url": f"http://{http_endpoint}/invoke",
+                                          "request_utf8": request,
+                                          "expected_utf8": expected.decode(), "status": None}
+            output, _ = self.command("http-invoke", [
+                "curl", "--disable", "--silent", "--show-error", "--noproxy", "*", "--connect-timeout", "2",
+                "--max-time", "35", "--request", "POST", "--header", "Content-Type: application/json",
+                "--data-binary", request, "--output", body_path,
+                "--dump-header", self.results / "logs/http-invoke.headers",
+                "--write-out", "%{http_code}", self.report["invocation"]["url"]], timeout=36)
+            body = body_path.read_bytes()
+            self.report["invocation"].update(status=int(output), response_utf8=body.decode(errors="replace"))
+            if output != b"200" or body != expected:
+                raise QualificationError(
+                    "HTTP invocation did not return status 200 and exact SDK echo payload; "
+                    "see logs/http-invoke.{stdout,body,headers} and service logs")
         with self.stage("verify-sources"):
             self.verify_sources()
         self.check_services()
@@ -311,12 +400,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk-sha", required=True, help="full SDK Git commit SHA")
     parser.add_argument("--core-sha", required=True, help="full Core Git commit SHA")
+    parser.add_argument("--http-sha", required=True, help="full HTTP Git commit SHA")
     parser.add_argument("--results-dir", type=Path,
                         default=Path("results") / str(uuid.uuid4()),
                         help="new retained diagnostic directory (must not already exist)")
     args = parser.parse_args()
     try:
-        run = PublicationRun(args)
+        run = QualificationRun(args)
     except OSError as error:
         print(f"Cannot create results directory: {error}", file=sys.stderr)
         return 1
@@ -340,7 +430,7 @@ def main():
             print(f"FAIL [cleanup]: {error}", file=sys.stderr)
         run.save()
     if run.report["status"] == "passed":
-        print(f"Published manifest: {run.report['manifest_digest']}")
+        print(f"Qualified SDK-to-HTTP invocation; published manifest: {run.report['manifest_digest']}")
         return 0
     return 1
 
