@@ -115,3 +115,68 @@ assertion is not this milestone's execution path. No new public service API,
 deployment registry, compatibility shim or automatic revision selection is
 introduced. Completion does **not** close
 [ow1lab/NoctiForge#23](https://github.com/ow1lab/NoctiForge/issues/23).
+
+## Recorded verification (2026-12-29)
+
+Implementation commit tested and pushed: `dfac52eed42d53016f77d27d82cf98fab24cdfb7`
+on `feat/5-manual-actions`, based exactly on integration
+`8c95cdcf840aac258f99e214e2e7a9f0f734deec`. These are host-local evidence paths,
+not published Actions artifacts.
+
+- TDD: `tests/test_manual_workflow.py` first failed because the workflow was
+  absent (`/tmp/noctiforge-e2e5-contract-red.log`); it passed after the minimal
+  workflow was added (`/tmp/noctiforge-e2e5-contract-green.log`). The later
+  same-command assertions and hostile-input/real-run script verified the
+  implemented behavior without runner changes.
+- `nix flake check --no-update-lock-file`: **pass** at the committed checkout;
+  `/tmp/noctiforge-e2e5-flake-check.log`. Six unittest methods pass, including
+  the workflow contract and existing malformed-input cases;
+  `/tmp/noctiforge-e2e5-unit.log`.
+- Pinned Nixpkgs `actionlint` 1.7.12: **pass**, including shell checks;
+  `/tmp/noctiforge-e2e5-actionlint.log`.
+- `nix develop --no-update-lock-file --command python3 tests/manual_workflow.py`:
+  **pass**; `/tmp/noctiforge-e2e5-workflow-command.log`.
+  Result root: `/tmp/nix-shell.A40vOP/noctiforge-manual-workflow-85pfbl6o/`.
+  `hostile-inputs/results/qualification/result.json` retains all three hostile
+  strings byte-for-byte, reports `validate-inputs`, has no started processes,
+  and the script returns **1** without executing the injected command.
+- `real-qualification/results/qualification/result.json` reports **passed**.
+  Requested = resolved SDK `7a619e182b667028414122d115623c96b0296d65`,
+  Core `ff6b8ab4cca1c47b1f7af663f34f24082c4b6f93`,
+  HTTP `7577b9e8340101521750fc9ae48f4d980a389416`.
+  Both embedded protocol revisions remain
+  `b69ed5fae38673b8f3da31a2f52372862a85d373`.
+  Actual HTTP **200** and exact `{"msg":"Hello NoctiForge"}`;
+  manifest `19ca335f4ab4c07faa84bd4a616e5c24d0020e0828b2d73f976cdeb8e1c937d6`.
+  All tracked selected sources unchanged, three distinct storage roots,
+  initially empty worker cache, all direct children reaped/owned groups absent,
+  cleanup complete and disposable state removed. Local console/result evidence
+  is also summarized in `/tmp/noctiforge-e2e5-evidence.log`.
+
+### Remote acceptance blocker — no actual manual run passed
+
+The authorized feature-branch push succeeded. GitHub's contents API confirmed
+`.github/workflows/qualify.yml` exists at that branch. At **18:47 CET** the
+workflow registry returned `total_count: 0`. The exact manual dispatch command
+from the README, with `--ref feat/5-manual-actions` and the three full SHAs above,
+failed with exit **1**:
+
+```text
+HTTP 404: workflow qualify.yml not found on the default branch
+```
+
+The branch's `workflow_dispatch` run list was empty. Transcript:
+`/tmp/noctiforge-e2e5-remote-verification.log`; push transcript:
+`/tmp/noctiforge-e2e5-push.log`.
+
+**Unverified acceptance criterion:** an actual manual GitHub Actions run invokes
+this implementation and exposes its revision/results artifact. Neither remote
+Nix provisioning, remote resource sufficiency nor actual artifact upload has
+been verified. Local execution of the literal script and static retention checks
+are not substitutes for that criterion. No run URL or remote artifact exists.
+
+`main` was not changed and no integration/default-branch merge or issue closure
+was performed to enable registration. After an independently authorized normal
+integration/default-branch registration, a maintainer must dispatch the workflow,
+check the job conclusion and download/inspect the recorded revisions and logs
+before claiming this final criterion passed.
