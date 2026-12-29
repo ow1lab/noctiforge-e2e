@@ -15,6 +15,7 @@ import time
 
 SDK = "7a619e182b667028414122d115623c96b0296d65"
 CORE = "ff6b8ab4cca1c47b1f7af663f34f24082c4b6f93"
+HTTP = "7577b9e8340101521750fc9ae48f4d980a389416"
 CORE_WITHOUT_STORAGE_OPTION = "609bf409f2a125524088e6c8a1a4a57660557932"
 command = sys.argv[1:] or ["nix", "run", "--no-update-lock-file", ".#", "--"]
 root = Path(tempfile.mkdtemp(prefix="noctiforge-publication-failures-"))
@@ -22,7 +23,7 @@ print(f"Negative qualification results: {root}", flush=True)
 
 
 def invocation(results, sdk=SDK, core=CORE):
-    return command + ["--sdk-sha", sdk, "--core-sha", core, "--results-dir", str(results)]
+    return command + ["--sdk-sha", sdk, "--core-sha", core, "--http-sha", HTTP, "--results-dir", str(results)]
 
 
 def check_failure(results, stage):
@@ -104,4 +105,40 @@ report = check_failure(terminated, ("artifact-ready", "import", "publish", "read
 assert "artifact exited early" in report["error"], report
 assert (terminated / "logs/artifact.stderr").exists()
 assert report["sources_unchanged"] is True, report
-print(f"PASS: unavailable commit, unsupported Core, interrupted build, early service exit at {root}")
+
+
+def fail_running_stack(name, terminate_worker):
+    results = root / name
+    process = subprocess.Popen(invocation(results))
+    try:
+        end = time.monotonic() + 7200
+        while True:
+            assert process.poll() is None, f"Runner exited before stack interruption: {results}"
+            if (results / "result.json").exists():
+                report = json.loads((results / "result.json").read_text())
+                children = {child["name"]: child for child in report["processes"]}
+                if "http" in children:
+                    assert all(service in children for service in ("artifact", "scheduler", "worker"))
+                    if terminate_worker:
+                        os.kill(children["worker"]["pid"], signal.SIGKILL)
+                    else:
+                        process.send_signal(signal.SIGTERM)
+                    break
+            assert time.monotonic() < end, "Runner did not start HTTP within deadline"
+            time.sleep(0.01)
+        assert process.wait(timeout=45) != 0
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            process.wait(timeout=45)
+    report = check_failure(results, ("http-ready", "http-invoke", "verify-sources"))
+    assert report["sources_unchanged"] is True, report
+    expected = "worker exited early" if terminate_worker else "interrupted by signal 15"
+    assert expected in report["error"], report
+    for service in ("artifact", "scheduler", "worker", "http"):
+        assert (results / "logs" / f"{service}.stderr").exists(), service
+
+
+fail_running_stack("terminated-worker", terminate_worker=True)
+fail_running_stack("interrupted-stack", terminate_worker=False)
+print(f"PASS: four publication regressions plus worker death and full-stack interruption at {root}")

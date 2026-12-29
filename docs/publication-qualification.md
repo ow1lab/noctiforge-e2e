@@ -1,5 +1,10 @@
 # Publication qualification evidence — ticket #2
 
+Historical #2 evidence below describes the two-input publication command at that
+revision. The command now requires all three SHAs and performs HTTP invocation;
+see [current usage](../README.md) and [#3 evidence](http-qualification.md).
+The acceptance test has been extended/renamed to `tests/qualification.py`.
+
 Observed on **2026-12-29**, x86-64 Linux/NixOS. This is a real SDK build and
 CLI-to-artifact-service publication, **not an HTTP invocation qualification**.
 Core #36's exact implementation commit was fetched without any patches; PR #41
