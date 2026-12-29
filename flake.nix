@@ -8,6 +8,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      testPython = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
       tools = with pkgs; [
         bash
         coreutils
@@ -41,7 +42,7 @@
       checks.${system}.runner-contract =
         pkgs.runCommand "qualification-runner-contract"
           {
-            nativeBuildInputs = [ pkgs.python3 ];
+            nativeBuildInputs = [ testPython ];
           }
           ''
             cp -r ${self} source
@@ -50,6 +51,6 @@
             python3 -m unittest discover -s tests -v
             touch "$out"
           '';
-      devShells.${system}.default = pkgs.mkShell { packages = tools; };
+      devShells.${system}.default = pkgs.mkShell { packages = [ testPython ] ++ tools; };
     };
 }
