@@ -11,10 +11,13 @@ with [#3](https://github.com/ow1lab/noctiforge-e2e/issues/3), under
 [spec #1](https://github.com/ow1lab/noctiforge-e2e/issues/1). No generated WAT,
 prebuilt guest, fake service, protocol-pin rewrite, or compatible-revision
 fallback is used. Failure/isolation/lifecycle verification is tracked in
-[#4](https://github.com/ow1lab/noctiforge-e2e/issues/4); manual GitHub Actions
-remains ticket #5. Rollout, rollback, offline cache, multiple workers and a
-separate local CLI invocation assertion are deferred. This does **not** complete
-Core release ticket #23.
+[#4](https://github.com/ow1lab/noctiforge-e2e/issues/4). A manual-only GitHub
+Actions entry point is provided by [#5](https://github.com/ow1lab/noctiforge-e2e/issues/5);
+see [manual operation and verification](docs/manual-qualification.md), including
+any remote verification limitation. Rollout, rollback, offline cache, multiple
+workers and a separate local CLI invocation assertion are deferred. Automatic
+cross-repository triggers and merge gating are also deferred. This does **not**
+complete [Core release ticket #23](https://github.com/ow1lab/NoctiForge/issues/23).
 
 ## Run locally
 
@@ -58,6 +61,41 @@ for #2. See [failure and cleanup verification](docs/failure-qualification.md)
 for #4 coverage, commands, fault methods and retained evidence. The manifest digest is not a Git commit and need not be identical between
 builds in differently named temporary source directories (debug guest bytes can
 differ).
+
+## Run manually in GitHub Actions
+
+The [Exact-commit qualification workflow](.github/workflows/qualify.yml) exposes
+only `workflow_dispatch`, with required string inputs `sdk_sha`, `core_sha` and
+`http_sha`. Once the workflow is registered on the repository's default branch:
+
+```sh
+gh workflow run qualify.yml --repo ow1lab/noctiforge-e2e --ref <e2e-branch-or-tag> \
+  -f sdk_sha=7a619e182b667028414122d115623c96b0296d65 \
+  -f core_sha=ff6b8ab4cca1c47b1f7af663f34f24082c4b6f93 \
+  -f http_sha=7577b9e8340101521750fc9ae48f4d980a389416
+```
+
+Alternatively use **Actions → Exact-commit qualification → Run workflow** and
+select the E2E ref and three commits. The E2E ref selects the harness; the three
+inputs select the projects under test. Choose trusted commits: their build scripts
+execute code. This is qualification, not a sandbox for untrusted source.
+
+The x86-64 Ubuntu job only checks out this repository, provisions Nix, runs the
+same app shown above, and uploads `results/`. Inputs travel through quoted
+environment variables unchanged; validation belongs to the app. A nonzero app
+exit fails the job. Its 120-minute orchestration bound is inside a 125-minute
+command timeout (90-second forced-termination grace), leaving time before the
+150-minute job bound for setup and diagnostics upload. No builds, service
+readiness, payload assertions or compatibility logic are duplicated in YAML.
+
+Download **`qualification-<run-id>-<attempt>`** from the run's Artifacts section.
+It retains `qualification/result.json`, revision snapshots and per-process logs
+for **14 days**, on success or failure. Upload uses `always()`; if Nix/setup fails
+before the app creates results, inspect the Actions console instead. Job
+cancellation, hard timeout, host loss or an upload failure can prevent retention;
+`always()` is not a guarantee against infrastructure loss. See the [manual
+operation guide](docs/manual-qualification.md) for dispatch prerequisites,
+troubleshooting, test commands and actual verification evidence.
 
 ## What the command does
 
@@ -157,9 +195,10 @@ Real, slower acceptance tests with network/build access:
 ```sh
 nix develop --no-update-lock-file --command python3 tests/qualification.py
 nix develop --no-update-lock-file --command python3 tests/failures.py
+nix develop --no-update-lock-file --command python3 tests/manual_workflow.py
 ```
 
-Both invoke the **same Nix app**, not duplicate orchestration, and retain results
+All invoke the **same Nix app**, not duplicate orchestration, and retain results
 under unique temporary directories, printing the paths. `qualification.py` runs
 two complete successes, checking exact revisions, real publication, literal HTTP
 status/response, unchanged sources/embedded dependencies, explicit isolated
@@ -175,3 +214,10 @@ and no surviving observed descendants or owned process groups. It uses actual
 process signals and generated-output filesystem faults, not fake services,
 replacement builders or edited selected manifests. See the [failure evidence
 and coverage audit](docs/failure-qualification.md) for precise cases and limits.
+
+`manual_workflow.py` executes the literal workflow `run` script with the same
+Bash fail-fast options as Actions. It verifies shell-bearing inputs remain exact
+data and fail with retained diagnostics, then runs the real three-commit happy
+path. It does not emulate GitHub's checkout, Nix provisioning or artifact upload;
+only an actual remote dispatch can verify those. Fast flake checks also validate
+the manual-only workflow contract; PyYAML is a test/development dependency only.
