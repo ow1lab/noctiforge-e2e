@@ -10,8 +10,9 @@ This extends publication ticket [#2](https://github.com/ow1lab/noctiforge-e2e/is
 with [#3](https://github.com/ow1lab/noctiforge-e2e/issues/3), under
 [spec #1](https://github.com/ow1lab/noctiforge-e2e/issues/1). No generated WAT,
 prebuilt guest, fake service, protocol-pin rewrite, or compatible-revision
-fallback is used. Manual GitHub Actions remains ticket #5; broader failure
-coverage remains #4. Rollout, rollback, offline cache, multiple workers and a
+fallback is used. Failure/isolation/lifecycle verification is tracked in
+[#4](https://github.com/ow1lab/noctiforge-e2e/issues/4); manual GitHub Actions
+remains ticket #5. Rollout, rollback, offline cache, multiple workers and a
 separate local CLI invocation assertion are deferred. This does **not** complete
 Core release ticket #23.
 
@@ -53,7 +54,8 @@ required argument exits with a usage error before creating state/results.
 
 See [HTTP qualification evidence](docs/http-qualification.md) for the recorded
 three-commit demonstration and [historical publication evidence](docs/publication-qualification.md)
-for #2. The manifest digest is not a Git commit and need not be identical between
+for #2. See [failure and cleanup verification](docs/failure-qualification.md)
+for #4 coverage, commands, fault methods and retained evidence. The manifest digest is not a Git commit and need not be identical between
 builds in differently named temporary source directories (debug guest bytes can
 differ).
 
@@ -158,13 +160,18 @@ nix develop --no-update-lock-file --command python3 tests/failures.py
 ```
 
 Both invoke the **same Nix app**, not duplicate orchestration, and retain results
-under unique temporary directories, printing the paths. `qualification.py`
-extends the former `publication.py` test: it checks all three exact commits,
-real publication, HTTP status and literal response bytes, retained config,
-unchanged sources/embedded dependencies, isolated state, all four service logs,
-disposed state and no surviving owned process groups. `failures.py` preserves
-four publication regressions (unavailable commit, unsupported Core storage flag,
-SIGTERM during SDK build, artifact death) and adds worker death and runner
-SIGTERM with all four services started. These cases prove nonzero stage-specific
-failure and complete cleanup without fake services/guests; broader failure
-qualification is still ticket #4.
+under unique temporary directories, printing the paths. `qualification.py` runs
+two complete successes, checking exact revisions, real publication, literal HTTP
+status/response, unchanged sources/embedded dependencies, explicit isolated
+storage and fresh guest paths. It compares state roots/storage across runs and
+checks that each worker initially has an empty independent cache. Linux process
+identity observations and owned-group checks verify cleanup after success.
+
+`failures.py` retains the #2/#3 regressions and verifies unavailable commits for
+all projects, actual Cargo build failure, missing generated guest, early service
+exit, readiness expiration, invocation error, request timeout, SIGINT/SIGTERM,
+bounded shutdown/KILL escalation, retained useful diagnostics, unchanged sources
+and no surviving observed descendants or owned process groups. It uses actual
+process signals and generated-output filesystem faults, not fake services,
+replacement builders or edited selected manifests. See the [failure evidence
+and coverage audit](docs/failure-qualification.md) for precise cases and limits.
