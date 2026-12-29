@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from process_observation import assert_clean_results
+from success_results import assert_successful_results
 from test_manual_workflow import ROOT, load_workflow
 
 script = load_workflow()["jobs"]["qualify"]["steps"][2]["run"]
@@ -59,19 +59,6 @@ assert report["cleanup"]["complete"] is True, report
 print("PASS: unchanged hostile inputs, nonzero status, retained failure diagnostics", flush=True)
 
 code, results, report = invoke("real-qualification", valid)
-assert code == 0 and report["status"] == "passed", report
-for component, sha in valid.items():
-    assert report["revisions"][component]["resolved"] == sha, report
-assert report["invocation"]["status"] == 200, report
-assert (results / "logs/http-invoke.body").read_bytes() == b'{"msg":"Hello NoctiForge"}'
-assert report["worker_cache_initially_empty"] is True, report
-assert len(set(report["storage"].values())) == 3, report
-for component in ("sdk", "http"):
-    assert any(dep["package"] == "noctiforge-protocol" and
-               dep["source"].endswith("#b69ed5fae38673b8f3da31a2f52372862a85d373")
-               for dep in report["revisions"][component]["embedded_git_dependencies"]), report
-for service in ("artifact", "scheduler", "worker", "http"):
-    assert len([p for p in report["processes"] if p["name"] == service]) == 1, report
-    assert (results / "logs" / f"{service}.stderr").exists(), service
-assert_clean_results(results, report)
+assert code == 0, report
+assert_successful_results(results, report, valid)
 print("PASS: literal workflow command, real exact-commit SDK-to-HTTP qualification and cleanup", flush=True)
