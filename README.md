@@ -1,4 +1,4 @@
-# NoctiForge exact-commit qualification
+# NoctiForge qualification
 
 One Nix-provisioned command **builds and publishes the real Rust SDK echo guest,
 then invokes it through HTTP → scheduler → one registered worker**, using three
@@ -19,7 +19,17 @@ workers and a separate local CLI invocation assertion are deferred. Automatic
 cross-repository triggers and merge gating are also deferred. This does **not**
 complete [Core release ticket #23](https://github.com/ow1lab/NoctiForge/issues/23).
 
-## Run locally
+## Qualify Core release candidates
+
+The same public command also accepts `--core-candidate candidate.json` instead
+of the three source-mode revision flags. It verifies and runs the **supplied
+x86-64 CLI archive and three OCI archives**, without building Core substitutes.
+E2E selects SDK/HTTP revisions itself. See the [candidate input/result contract](docs/core-candidate-qualification.md)
+for transport identities, failure classes, bounded container cleanup, and the
+actual local Docker-access failure evidence. Contract tests using command
+doubles are **not** successful runtime qualification.
+
+## Run locally (source mode)
 
 Prerequisites: **x86-64 Linux, Nix installed with access to its store/daemon, and
 network access** to GitHub and upstream dependency/binary caches. No separately
