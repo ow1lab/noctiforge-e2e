@@ -14,6 +14,8 @@
         coreutils
         curl
         devenv
+        docker-client
+        skopeo
         git
         grpcurl
         nix
@@ -28,6 +30,10 @@
           export NIX_SSL_CERT_FILE="$SSL_CERT_FILE"
           export GIT_SSL_CAINFO="$SSL_CERT_FILE"
           export NIX_CONFIG="''${NIX_CONFIG:-}"$'\n'"extra-experimental-features = nix-command flakes"
+          export NOCTIFORGE_E2E_IDENTITY=${pkgs.lib.escapeShellArg (builtins.toJSON {
+            revision = self.rev or self.dirtyRev or null;
+            source_nar_hash = self.narHash;
+          })}
           exec python3 ${./qualify.py} "$@"
         '';
       };
